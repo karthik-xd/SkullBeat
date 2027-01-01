@@ -85,6 +85,9 @@ class SearchViewModel @Inject constructor(
         try {
             val results = repository.search(cleanQuery)
             _searchResults.value = results
+            results.firstOrNull()?.let { topTrack ->
+                playerManager.prefetchTrack(topTrack, preloadBytes = false)
+            }
         } catch (_: Throwable) {
             _searchResults.value = emptyList()
         } finally {
