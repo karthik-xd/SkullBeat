@@ -60,6 +60,7 @@ class PlayerManager @Inject constructor(
 
     private var retryCount = 0
     private var lastSavedSec = 0L
+    private var lastSavedQueueKey: String? = null
     private val audioNormalizer = AudioNormalizer()
     private var preloadCacheDataSourceFactory: CacheDataSource.Factory? = null
 
@@ -181,6 +182,7 @@ class PlayerManager @Inject constructor(
                             error = null
                         )
                     }
+                    prefetchNextTracks()
                 }
                 Player.STATE_ENDED -> {
                     _playbackState.update { it.copy(isLoading = false) }
@@ -349,11 +351,14 @@ class PlayerManager @Inject constructor(
         } catch (_: Exception) {
         }
 
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             repository.recordPlay(track)
-            repository.saveQueue(tracks)
+            val queueKey = "${tracks.size}:${tracks.firstOrNull()?.videoId}:${tracks.lastOrNull()?.videoId}"
+            if (queueKey != lastSavedQueueKey) {
+                lastSavedQueueKey = queueKey
+                repository.saveQueue(tracks)
+            }
             repository.savePlaybackState(track.videoId, 0L)
-            prefetchNextTracks()
         }
     }
 
@@ -535,6 +540,16 @@ class PlayerManager @Inject constructor(
                 val prevTrack = tracks[prevTrackIndex]
                 _playbackState.update { it.copy(shufflePosition = prevShufflePos) }
                 playTrack(prevTrack, tracks, state.contextType, state.contextId, initialIndex = prevTrackIndex)
+                return
+            } else if (state.repeatMode == RepeatState.ALL) {
+                val lastShufflePos = state.shuffleOrder.lastIndex
+                val prevTrackIndex = state.shuffleOrder[lastShufflePos]
+                val prevTrack = tracks[prevTrackIndex]
+                _playbackState.update { it.copy(shufflePosition = lastShufflePos) }
+                playTrack(prevTrack, tracks, state.contextType, state.contextId, initialIndex = prevTrackIndex)
+                return
+            } else {
+                exoPlayer.seekTo(0)
                 return
             }
         }
