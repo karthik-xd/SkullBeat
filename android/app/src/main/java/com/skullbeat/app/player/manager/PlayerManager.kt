@@ -14,9 +14,11 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
@@ -59,6 +61,7 @@ class PlayerManager @Inject constructor(
     private var retryCount = 0
     private var lastSavedSec = 0L
     private val audioNormalizer = AudioNormalizer()
+    private var preloadCacheDataSourceFactory: CacheDataSource.Factory? = null
 
     val exoPlayer: ExoPlayer by lazy {
         val httpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
@@ -113,8 +116,18 @@ class PlayerManager @Inject constructor(
                 }
             }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        preloadCacheDataSourceFactory = cacheDataSourceFactory
 
         val mediaSourceFactory = DefaultMediaSourceFactory(cacheDataSourceFactory)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000,
+                50_000,
+                1_000,
+                2_000
+            )
+            .build()
 
         val audioAttributes = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -123,6 +136,7 @@ class PlayerManager @Inject constructor(
 
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -656,11 +670,29 @@ class PlayerManager @Inject constructor(
         }
 
         if (nextTrack != null) {
-            scope.launch(Dispatchers.IO) {
-                try {
-                    extractor.resolveStreamUrl(nextTrack.videoId)
-                } catch (_: Exception) {
+            prefetchTrack(nextTrack, preloadBytes = true)
+        }
+    }
+
+    fun prefetchTrack(track: Track, preloadBytes: Boolean = false) {
+        if (track.videoId.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                if (downloadedTracksManager.getLocalFilePath(track.videoId) != null) return@launch
+                extractor.resolveStreamUrl(track.videoId)
+                if (preloadBytes) {
+                    val factory = preloadCacheDataSourceFactory ?: return@launch
+                    val cacheKey = "audio_${track.videoId}"
+                    val cache = getPlaybackCache(context)
+                    if (cache.getCachedBytes(cacheKey, 0L, 256 * 1024L) >= 256 * 1024L) return@launch
+                    val dataSpec = DataSpec.Builder()
+                        .setUri(Uri.parse("skullbeat://audio?id=${track.videoId}"))
+                        .setKey(cacheKey)
+                        .setLength(512 * 1024L)
+                        .build()
+                    CacheWriter(factory.createDataSource(), dataSpec, null, null).cache()
                 }
+            } catch (_: Exception) {
             }
         }
     }
