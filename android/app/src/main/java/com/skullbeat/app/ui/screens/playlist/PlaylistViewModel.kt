@@ -37,6 +37,16 @@ class PlaylistViewModel @Inject constructor(
 
     val playbackState = playerManager.playbackState
 
+    init {
+        viewModelScope.launch {
+            tracks.collect { list ->
+                list.firstOrNull()?.let { firstTrack ->
+                    playerManager.prefetchTrack(firstTrack, preloadBytes = false)
+                }
+            }
+        }
+    }
+
     fun playAll(shuffle: Boolean = false) {
         val list = tracks.value
         if (list.isNotEmpty()) {
