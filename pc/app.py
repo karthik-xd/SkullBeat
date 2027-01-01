@@ -289,7 +289,25 @@ def api_get_playlist(
 
 
 STREAM_URL_CACHE: Dict[str, Tuple[str, float]] = {}
-CACHE_TTL_SECONDS = 4 * 3600  # 4 hour stream URL expiration guard
+CACHE_TTL_SECONDS = 4 * 3600  # 4 hour fallback stream URL expiration guard
+_YDL_STREAM_OPTS = {
+    "format": "bestaudio/best",
+    "quiet": True,
+    "skip_download": True,
+    "js_runtimes": {"deno": {}, "node": {}},
+}
+_YDL_STREAM = yt_dlp.YoutubeDL(_YDL_STREAM_OPTS)
+
+
+def _extract_expire_ts(stream_url: str) -> float:
+    """Parse expire=<unix_ts> from googlevideo URL and guard by 60s."""
+    try:
+        m = re.search(r"[?&]expire=(\d+)", stream_url)
+        if m:
+            return float(int(m.group(1)) - 60)
+    except Exception:
+        pass
+    return time.time() + CACHE_TTL_SECONDS
 
 
 @app.get("/api/stream/{video_id}")
@@ -329,23 +347,16 @@ def api_stream_url(video_id: str, q: Optional[str] = None, redirect: bool = Fals
     fmt_note = "webm"
 
     if not stream_url:
-        ydl_opts = {
-            "format": "bestaudio/best",
-            "quiet": True,
-            "skip_download": True,
-            "js_runtimes": {"node": {}},
-        }
         try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(target_vid, download=False)
-                stream_url = info.get("url")
-                if not stream_url:
-                    raise HTTPException(status_code=404, detail="Audio stream not found")
-                title = info.get("title") or target_vid
-                channel = info.get("uploader") or info.get("channel") or ""
-                fmt_note = info.get("format_note") or info.get("ext") or "webm"
-                abr = info.get("abr")
-                STREAM_URL_CACHE[target_vid] = (stream_url, time.time() + CACHE_TTL_SECONDS)
+            info = _YDL_STREAM.extract_info(target_vid, download=False)
+            stream_url = info.get("url")
+            if not stream_url:
+                raise HTTPException(status_code=404, detail="Audio stream not found")
+            title = info.get("title") or target_vid
+            channel = info.get("uploader") or info.get("channel") or ""
+            fmt_note = info.get("format_note") or info.get("ext") or "webm"
+            abr = info.get("abr")
+            STREAM_URL_CACHE[target_vid] = (stream_url, _extract_expire_ts(stream_url))
         except HTTPException:
             raise
         except Exception as e:
@@ -1404,6 +1415,7 @@ function renderSearch(){
         };
       });
       $('#sres').innerHTML=rows(S.searchTracks,'No results for “'+esc(q)+'”');
+      if(S.searchTracks.length>0){prefetchTrack(S.searchTracks[0]);}
     }catch(err){
       $('#sres').innerHTML='<p class="empty">Search error. Try again.</p>';
     }
@@ -1644,6 +1656,31 @@ function playTrack(track,origin){
   }catch(e){}
 
   fetchLyrics(track);
+  prefetchNextTrack();
+}
+
+function prefetchTrack(track){
+  if(!track)return;
+  var vid=track.videoId||track.id||'';
+  if(!vid||S.streamCache[vid])return;
+  S.streamCache[vid]=true;
+  var q=(track.t+' '+(track.a||'')).trim();
+  fetch('/api/stream/'+encodeURIComponent(vid)+'?q='+encodeURIComponent(q)).catch(function(){
+    delete S.streamCache[vid];
+  });
+}
+
+function prefetchNextTrack(){
+  if(S.queue&&S.queue.length>0){
+    prefetchTrack(S.queue[0]);
+    return;
+  }
+  if(S.context&&S.context.length>0&&S.cur){
+    var idx=S.context.findIndex(function(x){return x.id===S.cur.id||(x.videoId&&x.videoId===S.cur.videoId)});
+    if(idx>=0&&idx+1<S.context.length){
+      prefetchTrack(S.context[idx+1]);
+    }
+  }
 }
 
 async function fetchLyrics(track){
