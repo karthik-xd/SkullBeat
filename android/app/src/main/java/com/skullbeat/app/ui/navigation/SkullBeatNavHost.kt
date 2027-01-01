@@ -299,7 +299,11 @@ fun SkullBeatNavHost(
 
                 composable(Screen.Artist.route) {
                     ArtistScreen(
-                        onBack = { navController.popBackStack() },
+                        onBack = {
+                            if (navController.previousBackStackEntry != null) {
+                                navController.popBackStack()
+                            }
+                        },
                         onAddToPlaylist = { track -> selectedTrackForPlaylist = track },
                         onDownload = { track -> enqueueDownload(track) },
                         onArtistClick = { artist -> navController.navigate(Screen.Artist.createRoute(artist)) }
@@ -308,7 +312,11 @@ fun SkullBeatNavHost(
 
                 composable(Screen.PlaylistDetail.route) {
                     PlaylistDetailScreen(
-                        onBack = { navController.popBackStack() },
+                        onBack = {
+                            if (navController.previousBackStackEntry != null) {
+                                navController.popBackStack()
+                            }
+                        },
                         onEditPlaylist = { pl ->
                             editingPlaylist = pl
                         },
