@@ -2,8 +2,10 @@ package com.skullbeat.app.ui.screens.nowplaying
 
 import android.content.res.Configuration
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +68,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -136,6 +139,10 @@ fun NowPlayingSheet(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
+    BackHandler(enabled = !showQueueSheet) {
+        onDismiss()
+    }
+
     val currentMs = if (isSeeking) seekPosition.toLong() else playbackState.currentPositionMs
     val totalMs = if (playbackState.durationMs > 0) playbackState.durationMs else (track.durationSec * 1000L)
 
@@ -183,24 +190,45 @@ fun NowPlayingSheet(
             Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 16.dp))
 
             // Top Bar: Down chevron, PLAYING FROM PLAYLIST, 3-dot overflow menu
+            var topBarDragTotal by remember { mutableFloatStateOf(0f) }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragEnd = { topBarDragTotal = 0f },
+                            onDragCancel = { topBarDragTotal = 0f }
+                        ) { _, dragAmount ->
+                            topBarDragTotal += dragAmount
+                            if (topBarDragTotal > 72f) {
+                                topBarDragTotal = 0f
+                                onDismiss()
+                            }
+                        }
+                    },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
                         contentDescription = "Collapse",
                         tint = TextBone,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(30.dp)
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(
                         text = "PLAYING FROM PLAYLIST",
                         style = MaterialTheme.typography.labelSmall.copy(
